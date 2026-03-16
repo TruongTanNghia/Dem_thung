@@ -10,8 +10,9 @@ interface ResultViewerProps {
 export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) {
   const [status, setStatus] = useState<string>("connecting");
   const [progress, setProgress] = useState(0);
-  const [totalCount, setTotalCount] = useState(0);
-  const [visibleCount, setVisibleCount] = useState(0);
+  const [newCount, setNewCount] = useState(0);
+  const [baselineCount, setBaselineCount] = useState(0);
+  const [ready, setReady] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -22,7 +23,6 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
 
     ws.onopen = () => {
       setStatus("processing");
-      // Gửi ROI data tới server
       ws.send(JSON.stringify({ roi_points: roiPoints }));
     };
 
@@ -30,7 +30,6 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
       const data = JSON.parse(event.data);
 
       if (data.type === "frame") {
-        // Hiển thị frame realtime lên canvas
         const img = new Image();
         img.onload = () => {
           const canvas = canvasRef.current;
@@ -45,12 +44,14 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
         img.src = `data:image/jpeg;base64,${data.frame}`;
 
         setProgress(data.progress || 0);
-        setVisibleCount(data.visible_count || 0);
-        setTotalCount(data.total_count || 0);
+        setBaselineCount(data.visible_count || 0);
+        setNewCount(data.total_count || 0);
+        setReady(data.ready !== false);
       } else if (data.type === "done") {
         setStatus("done");
         setProgress(100);
-        setTotalCount(data.total_count || 0);
+        setNewCount(data.total_count || 0);
+        setBaselineCount(data.baseline_count || 0);
         setVideoUrl(`http://localhost:8000${data.video_url}`);
       } else if (data.type === "error") {
         setStatus("error");
@@ -61,9 +62,7 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
       setStatus("error");
     };
 
-    ws.onclose = () => {
-      // Nếu chưa done, có thể bị disconnect
-    };
+    ws.onclose = () => {};
   }, [videoId, roiPoints]);
 
   useEffect(() => {
@@ -80,18 +79,26 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
       {/* Stats bar */}
       <div className="grid grid-cols-3 gap-4">
         <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-4 text-center">
-          <p className="text-3xl font-bold text-cyan-400">{visibleCount}</p>
-          <p className="text-gray-500 text-sm mt-1">Đang thấy trong vùng</p>
+          <p className="text-3xl font-bold text-gray-400">{baselineCount}</p>
+          <p className="text-gray-500 text-sm mt-1">Thùng ban đầu</p>
         </div>
-        <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-4 text-center">
-          <p className="text-3xl font-bold text-orange-400">{totalCount}</p>
-          <p className="text-gray-500 text-sm mt-1">Tổng đã đếm (unique)</p>
+        <div className="bg-gray-800/60 border border-green-600/30 rounded-xl p-4 text-center">
+          <p className="text-4xl font-extrabold text-green-400">{newCount}</p>
+          <p className="text-gray-500 text-sm mt-1">🆕 Thùng thêm mới</p>
         </div>
         <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-4 text-center">
           <p className="text-3xl font-bold text-purple-400">{progress}%</p>
           <p className="text-gray-500 text-sm mt-1">Tiến trình</p>
         </div>
       </div>
+
+      {/* Calibration notice */}
+      {status === "processing" && !ready && (
+        <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4 text-center">
+          <p className="text-yellow-400 font-semibold">⏳ Đang nhận diện thùng ban đầu trên xe...</p>
+          <p className="text-gray-500 text-sm mt-1">Vui lòng chờ, hệ thống đang ghi nhận baseline</p>
+        </div>
+      )}
 
       {/* Progress bar */}
       {status === "processing" && (
@@ -129,32 +136,40 @@ export default function ResultViewer({ videoId, roiPoints }: ResultViewerProps) 
       {/* Done state */}
       {status === "done" && (
         <div className="space-y-6">
-          {/* Result summary */}
-          <div className="bg-gradient-to-br from-cyan-500/10 to-purple-500/10 border border-cyan-500/30 rounded-2xl p-8">
-            <div className="text-center space-y-3">
+          <div className="bg-gradient-to-br from-green-500/10 to-cyan-500/10 border border-green-500/30 rounded-2xl p-8">
+            <div className="text-center space-y-4">
               <div className="w-16 h-16 mx-auto rounded-full bg-gradient-to-br from-green-400 to-cyan-500 flex items-center justify-center">
                 <svg className="w-8 h-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                 </svg>
               </div>
               <h3 className="text-2xl font-bold text-gray-100">Xử lý hoàn tất!</h3>
-              <div className="inline-block bg-gray-900/60 rounded-2xl px-8 py-4">
-                <p className="text-5xl font-extrabold bg-gradient-to-r from-cyan-400 to-purple-400 bg-clip-text text-transparent">
-                  {totalCount}
-                </p>
-                <p className="text-gray-400 text-sm mt-1">Tổng số thùng đếm được (mỗi thùng chỉ đếm 1 lần)</p>
+
+              <div className="flex items-center justify-center gap-6">
+                <div className="bg-gray-900/60 rounded-2xl px-6 py-4">
+                  <p className="text-2xl font-bold text-gray-400">{baselineCount}</p>
+                  <p className="text-gray-500 text-xs mt-1">Ban đầu</p>
+                </div>
+                <div className="text-3xl text-gray-600">+</div>
+                <div className="bg-gray-900/60 rounded-2xl px-8 py-4 border border-green-500/30">
+                  <p className="text-5xl font-extrabold text-green-400">{newCount}</p>
+                  <p className="text-gray-500 text-xs mt-1">Thêm mới</p>
+                </div>
+                <div className="text-3xl text-gray-600">=</div>
+                <div className="bg-gray-900/60 rounded-2xl px-6 py-4">
+                  <p className="text-2xl font-bold text-cyan-400">{baselineCount + newCount}</p>
+                  <p className="text-gray-500 text-xs mt-1">Tổng cộng</p>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Video result */}
           {videoUrl && (
             <div className="border border-gray-700 rounded-2xl overflow-hidden bg-black">
               <video src={videoUrl} controls className="w-full" autoPlay muted />
             </div>
           )}
 
-          {/* Download */}
           {videoUrl && (
             <div className="text-center">
               <a
